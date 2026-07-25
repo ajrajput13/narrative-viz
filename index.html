@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The Rise, Fall &amp; Rebound of the U.S. Music Industry</title>
+
+<!-- Only D3 is used. (d3-annotation and topojson-client are the only other libraries
+     the assignment permits; this project builds its annotations directly in D3, so
+     no other library is loaded.) -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+
+<style>
+  :root{
+    --ink:#1b2733;
+    --muted:#8a97a6;
+    --line-dim:#cdd6e0;
+    --accent:#2f6df6;
+    --accent-soft:#e5edff;
+    --bg:#ffffff;
+    --panel:#f6f8fb;
+    --peak:#111827;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:960px; margin:0 auto; padding:32px 24px 64px;}
+  header h1{font-size:26px; margin:0 0 6px; letter-spacing:-.01em;}
+  header p.sub{margin:0; color:var(--muted); font-size:15px;}
+
+  /* progress / scene tabs */
+  .progress{display:flex; gap:8px; margin:24px 0 8px; flex-wrap:wrap;}
+  .step{
+    flex:1 1 0; min-width:120px; border:1px solid var(--line-dim); border-radius:10px;
+    padding:10px 12px; cursor:pointer; background:var(--bg); transition:all .15s ease;
+  }
+  .step:hover{border-color:var(--accent);}
+  .step.active{border-color:var(--accent); background:var(--accent-soft);}
+  .step .k{font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted);}
+  .step.active .k{color:var(--accent);}
+  .step .t{font-size:14px; font-weight:600; margin-top:2px;}
+
+  .chart-card{
+    border:1px solid var(--line-dim); border-radius:16px; background:var(--bg);
+    padding:8px 8px 4px; margin-top:16px; position:relative;
+  }
+  svg{display:block; width:100%; height:auto;}
+
+  .axis text{fill:var(--muted); font-size:12px;}
+  .axis path,.axis line{stroke:#e3e9f0;}
+  .axis .domain{stroke:#cfd8e3;}
+  .grid line{stroke:#eef2f7;}
+  .grid path{stroke:none;}
+
+  .full-line{fill:none; stroke:var(--line-dim); stroke-width:2.5;}
+  .hi-line{fill:none; stroke:var(--accent); stroke-width:3.5;}
+  .hi-area{fill:var(--accent); opacity:.08;}
+  .dot{fill:#fff; stroke:var(--line-dim); stroke-width:1.5;}
+  .dot.in-focus{stroke:var(--accent);}
+  .dot.focus-year{fill:var(--accent); stroke:var(--accent); }
+
+  /* annotation template (same structure every scene) */
+  .ann-connector{stroke:var(--ink); stroke-width:1.25; stroke-dasharray:3 3;}
+  .ann-anchor{fill:var(--ink);}
+  .ann-box{fill:#fff; stroke:var(--ink); stroke-width:1.25; }
+  .ann-title{font-size:13px; font-weight:700; fill:var(--ink);}
+  .ann-body{font-size:12.5px; fill:#39485a; line-height:1.35;}
+
+  /* tooltip (free-form exploration) */
+  .tooltip{
+    position:absolute; pointer-events:none; opacity:0; transition:opacity .12s ease;
+    background:var(--ink); color:#fff; padding:8px 10px; border-radius:8px;
+    font-size:12.5px; line-height:1.3; box-shadow:0 6px 18px rgba(0,0,0,.18); z-index:5;
+  }
+  .tooltip b{font-weight:700;}
+  .hint{
+    display:inline-flex; align-items:center; gap:6px; margin-top:10px;
+    font-size:12.5px; color:var(--muted);
+  }
+  .hint .dotmark{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--accent);display:inline-block;}
+
+  .controls{display:flex; align-items:center; justify-content:space-between; margin-top:18px;}
+  .btn{
+    border:1px solid var(--line-dim); background:var(--bg); color:var(--ink);
+    padding:10px 18px; border-radius:10px; font-size:14px; font-weight:600; cursor:pointer;
+    transition:all .15s ease;
+  }
+  .btn:hover:not(:disabled){border-color:var(--accent); color:var(--accent);}
+  .btn.primary{background:var(--accent); border-color:var(--accent); color:#fff;}
+  .btn.primary:hover:not(:disabled){opacity:.9;}
+  .btn:disabled{opacity:.4; cursor:not-allowed;}
+  .counter{font-size:13px; color:var(--muted);}
+
+  footer.note{margin-top:22px; font-size:12px; color:var(--muted); line-height:1.5;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>The Rise, Fall &amp; Rebound of the U.S. Music Industry</h1>
+    <p class="sub">Twenty-five years of U.S. recorded-music revenue — one chart, told in four acts.</p>
+  </header>
+
+  <!-- scene tabs double as triggers -->
+  <nav class="progress" id="steps"></nav>
+
+  <div class="chart-card">
+    <svg id="chart" viewBox="0 0 900 460" preserveAspectRatio="xMidYMid meet" role="img"
+         aria-label="Line chart of U.S. recorded music revenue from 1999 to 2023"></svg>
+    <div class="tooltip" id="tooltip"></div>
+  </div>
+
+  <div class="hint"><span class="dotmark"></span> Hover over any point to see that year's exact revenue.</div>
+
+  <div class="controls">
+    <button class="btn" id="prev">&larr; Previous</button>
+    <div class="counter" id="counter"></div>
+    <button class="btn primary" id="next">Next &rarr;</button>
+  </div>
+
+  <footer class="note">
+    Data: RIAA U.S. recorded-music revenue, year-end retail value (nominal U.S. dollars).
+    Figures are rounded to the nearest $0.1&nbsp;billion for clarity. Built with D3.js.
+  </footer>
+</div>
+
+<script>
+/* ------------------------------------------------------------------ *
+ * DATA  — hardcoded so the page works locally and on GitHub Pages    *
+ * with no file loading. RIAA U.S. recorded-music revenue ($ billion).*
+ * ------------------------------------------------------------------ */
+const data = [
+  {year:1999, rev:14.6},{year:2000, rev:14.3},{year:2001, rev:13.7},
+  {year:2002, rev:12.6},{year:2003, rev:11.8},{year:2004, rev:12.3},
+  {year:2005, rev:12.3},{year:2006, rev:11.5},{year:2007, rev:10.4},
+  {year:2008, rev:8.5},{year:2009, rev:7.7},{year:2010, rev:7.0},
+  {year:2011, rev:7.0},{year:2012, rev:7.1},{year:2013, rev:7.0},
+  {year:2014, rev:6.8},{year:2015, rev:7.0},{year:2016, rev:7.7},
+  {year:2017, rev:8.7},{year:2018, rev:9.8},{year:2019, rev:11.1},
+  {year:2020, rev:12.2},{year:2021, rev:15.0},{year:2022, rev:15.9},
+  {year:2023, rev:17.1}
+];
+
+/* ------------------------------------------------------------------ *
+ * PARAMETERS — the state of the narrative visualization.             *
+ *   state.scene is THE state variable (0..3).                        *
+ *   SCENES is the configuration that each scene is built from.       *
+ * ------------------------------------------------------------------ */
+const state = { scene: 0 };
+
+const SCENES = [
+  {
+    key:"Overview",
+    tab:"The Whole Story",
+    range:[1999,2023],
+    focusYear:null,
+    ann:{
+      year:2011,
+      title:"A rise, a fall, a rebound",
+      body:"Revenue peaked, collapsed by more than half, then climbed back to record highs. Here's the story, one act at a time."
+    }
+  },
+  {
+    key:"Act 1",
+    tab:"The CD Peak",
+    range:[1999,1999],
+    focusYear:1999,
+    ann:{
+      year:1999,
+      title:"Peak of the CD era (1999)",
+      body:"CD sales topped out around $14.6B. The industry wouldn't reach that level again for two decades."
+    }
+  },
+  {
+    key:"Act 2",
+    tab:"The Collapse",
+    range:[1999,2014],
+    focusYear:2014,
+    ann:{
+      year:2014,
+      title:"The download decade",
+      body:"File-sharing and 99-cent singles cut revenue by more than half, bottoming near $6.8B in 2014."
+    }
+  },
+  {
+    key:"Act 3",
+    tab:"The Streaming Rebound",
+    range:[2014,2023],
+    focusYear:2023,
+    ann:{
+      year:2014,
+      title:"Streaming takes over",
+      body:"Paid subscriptions reversed the slide and pushed revenue past the old CD peak, hitting about $17.1B in 2023."
+    }
+  }
+];
+
+/* ------------------------------------------------------------------ *
+ * CHART SCAFFOLD — same visual template for every scene.             *
+ * ------------------------------------------------------------------ */
+const W = 900, H = 460;
+const margin = {top: 30, right: 28, bottom: 46, left: 58};
+const iw = W - margin.left - margin.right;
+const ih = H - margin.top - margin.bottom;
+
+const svg = d3.select("#chart");
+const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+const x = d3.scaleLinear().domain([1999, 2023]).range([0, iw]);
+const y = d3.scaleLinear().domain([0, 18]).range([ih, 0]).nice();
+
+const lineGen = d3.line().x(d => x(d.year)).y(d => y(d.rev));
+const areaGen = d3.area().x(d => x(d.year)).y0(ih).y1(d => y(d.rev));
+
+// static grid + axes (drawn once — the consistent template)
+g.append("g")
+  .attr("class","grid")
+  .call(d3.axisLeft(y).ticks(6).tickSize(-iw).tickFormat(""));
+
+g.append("g")
+  .attr("class","axis x-axis")
+  .attr("transform",`translate(0,${ih})`)
+  .call(d3.axisBottom(x).ticks(9).tickFormat(d3.format("d")));
+
+g.append("g")
+  .attr("class","axis y-axis")
+  .call(d3.axisLeft(y).ticks(6).tickFormat(d => "$" + d + "B"));
+
+g.append("text")
+  .attr("class","axis")
+  .attr("x", -ih/2).attr("y", -44).attr("transform","rotate(-90)")
+  .attr("text-anchor","middle").style("font-size","12px").style("fill","var(--muted)")
+  .text("Revenue (nominal USD, billions)");
+
+// dynamic layers, re-rendered each scene
+const gArea = g.append("g");
+const gFull = g.append("g");
+const gHi   = g.append("g");
+const gDots = g.append("g");
+const gAnn  = g.append("g");
+
+const tooltip = d3.select("#tooltip");
+
+/* ------------------------------------------------------------------ *
+ * RENDER — builds a scene from a parameter set.                      *
+ * ------------------------------------------------------------------ */
+function render(){
+  const s = SCENES[state.scene];
+  const [lo, hi] = s.range;
+  const inRange = data.filter(d => d.year >= lo && d.year <= hi);
+
+  // full muted line (context, always present)
+  gFull.selectAll("path.full-line").data([data])
+    .join("path").attr("class","full-line").attr("d", lineGen);
+
+  // highlighted segment + soft area for this act
+  gHi.selectAll("path.hi-line").data([inRange])
+    .join("path").attr("class","hi-line")
+    .attr("d", lineGen)
+    .attr("opacity", inRange.length > 1 ? 1 : 0);
+
+  gArea.selectAll("path.hi-area").data([inRange])
+    .join("path").attr("class","hi-area")
+    .attr("d", areaGen)
+    .attr("opacity", inRange.length > 1 ? 0.08 : 0);
+
+  // dots — enlarge the focus year, tint the in-range points
+  const dots = gDots.selectAll("circle").data(data, d => d.year);
+  dots.join(
+      enter => enter.append("circle").attr("cx", d => x(d.year)).attr("cy", d => y(d.rev)),
+      update => update,
+      exit => exit.remove()
+    )
+    .attr("class", d => {
+      let c = "dot";
+      if (d.year >= lo && d.year <= hi) c += " in-focus";
+      if (s.focusYear && d.year === s.focusYear) c += " focus-year";
+      return c;
+    })
+    .attr("cx", d => x(d.year))
+    .attr("cy", d => y(d.rev))
+    .attr("r", d => (s.focusYear && d.year === s.focusYear) ? 7 : 4)
+    .on("mousemove", showTip)
+    .on("mouseleave", hideTip);
+
+  drawAnnotation(s.ann);
+  paintTabs();
+  document.getElementById("counter").textContent =
+    `Scene ${state.scene + 1} of ${SCENES.length}`;
+  document.getElementById("prev").disabled = state.scene === 0;
+  document.getElementById("next").disabled = state.scene === SCENES.length - 1;
+}
+
+/* ------------------------------------------------------------------ *
+ * ANNOTATION — one reusable template (connector + titled callout).   *
+ * ------------------------------------------------------------------ */
+function drawAnnotation(a){
+  gAnn.selectAll("*").remove();
+  const pt = data.find(d => d.year === a.year);
+  const px = x(pt.year), py = y(pt.rev);
+
+  const boxW = 252, padX = 13, padY = 11;
+
+  // 1) render the text first, off to the side, so we can measure its real height
+  const fo = gAnn.append("foreignObject")
+    .attr("x", -9999).attr("y", -9999)
+    .attr("width", boxW - padX * 2).attr("height", 400);
+  fo.append("xhtml:div")
+    .html(`<div class="ann-title" style="margin-bottom:4px">${a.title}</div>
+           <div class="ann-body">${a.body}</div>`);
+
+  // measured content height (getBoundingClientRect works in the browser;
+  // falls back to a sane default under headless test tools)
+  let contentH = fo.select("div").node().getBoundingClientRect().height;
+  if (!contentH || contentH < 20) contentH = 78;
+  const boxH = Math.ceil(contentH) + padY * 2;
+
+  // 2) choose a side that keeps the box on-canvas, then clamp vertically
+  const placeRight = px < iw - boxW - 20;
+  const bx = placeRight ? px + 22 : px - boxW - 22;
+  const by = Math.max(4, Math.min(py - boxH / 2, ih - boxH - 6));
+
+  gAnn.append("circle").attr("class","ann-anchor")
+    .attr("cx",px).attr("cy",py).attr("r",4);
+
+  gAnn.append("line").attr("class","ann-connector")
+    .attr("x1",px).attr("y1",py)
+    .attr("x2", placeRight ? bx : bx + boxW)
+    .attr("y2", by + boxH / 2);
+
+  gAnn.append("rect").attr("class","ann-box")
+    .attr("x",bx).attr("y",by).attr("width",boxW).attr("height",boxH).attr("rx",8);
+
+  // 3) move the measured text into the box, on top
+  fo.attr("x", bx + padX).attr("y", by + padY)
+    .attr("width", boxW - padX * 2).attr("height", boxH - padY * 2)
+    .raise();
+}
+
+/* ------------------------------------------------------------------ *
+ * FREE-FORM INTERACTION — tooltips, available in every scene.        *
+ * ------------------------------------------------------------------ */
+function showTip(event, d){
+  const [mx, my] = d3.pointer(event, document.querySelector(".chart-card"));
+  tooltip
+    .style("left", (mx + 14) + "px")
+    .style("top",  (my - 10) + "px")
+    .style("opacity", 1)
+    .html(`<b>${d.year}</b> &nbsp; $${d.rev.toFixed(1)}B`);
+}
+function hideTip(){ tooltip.style("opacity", 0); }
+
+/* ------------------------------------------------------------------ *
+ * TRIGGERS — user actions that change the state parameter.           *
+ * ------------------------------------------------------------------ */
+function paintTabs(){
+  const box = d3.select("#steps");
+  box.selectAll("*").remove();
+  SCENES.forEach((s, i) => {
+    const el = box.append("div")
+      .attr("class", "step" + (i === state.scene ? " active" : ""))
+      .on("click", () => { state.scene = i; render(); });
+    el.append("div").attr("class","k").text(s.key);
+    el.append("div").attr("class","t").text(s.tab);
+  });
+}
+
+document.getElementById("next").addEventListener("click", () => {
+  if (state.scene < SCENES.length - 1){ state.scene++; render(); }
+});
+document.getElementById("prev").addEventListener("click", () => {
+  if (state.scene > 0){ state.scene--; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight" && state.scene < SCENES.length - 1){ state.scene++; render(); }
+  if (e.key === "ArrowLeft"  && state.scene > 0){ state.scene--; render(); }
+});
+
+// initial paint
+render();
+</script>
+</body>
+</html>
